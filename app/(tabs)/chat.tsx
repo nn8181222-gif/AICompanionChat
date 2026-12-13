@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, ScrollView, KeyboardAvoidingView, Platform, StyleSheet, ActivityIndicator, Modal } from 'react-native';
-import { Appbar, TextInput, IconButton, useTheme, Text, Button, Portal } from 'react-native-paper';
+import { View, ScrollView, KeyboardAvoidingView, Platform, StyleSheet, ActivityIndicator } from 'react-native';
+import { Appbar, TextInput, IconButton, useTheme, Text, Button, Portal, Modal } from 'react-native-paper';
+import { useAlert, useAuth } from '@/template';
 import { useChatStore } from '../../store/chatStore';
 import { chatService } from '../../services/ai/chatService';
 import { MessageBubble } from '../../components/MessageBubble';
@@ -16,6 +17,8 @@ interface ChatMessage {
 
 export default function ChatScreen() {
   const { colors } = useTheme();
+  const { showAlert } = useAlert();
+  const { user } = useAuth();
   const scrollViewRef = useRef<ScrollView>(null);
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -107,18 +110,21 @@ export default function ChatScreen() {
   }, [abortController]);
 
   const handleToggleRecording = async () => {
-    if (isRecording) {
-      const uri = await audioService.stopRecording();
+    try {
+      if (isRecording) {
+        const uri = await audioService.stopRecording();
+        setIsRecording(false);
+        if (uri) {
+          const transcript = await audioService.transcribeAudio(uri);
+          setInputMessage(transcript);
+        }
+      } else {
+        const recording = await audioService.startRecording();
+        if (recording) setIsRecording(true);
+      }
+    } catch (error) {
       setIsRecording(false);
-      if (uri) {
-        const transcript = await audioService.transcribeAudio(uri);
-        setInputMessage(transcript);
-      }
-    } else {
-      const recording = await audioService.startRecording();
-      if (recording) {
-        setIsRecording(true);
-      }
+      showAlert('Voice input', error instanceof Error ? error.message : 'Unable to record audio.');
     }
   };
 
@@ -168,7 +174,19 @@ export default function ChatScreen() {
         onContentSizeChange={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
       >
         {messages.map((msg, index) => (
-          <MessageBubble key={index} message={msg} />
+          <MessageBubble
+            key={`${currentSessionId}-${index}`}
+            message={{
+              id: `${currentSessionId}-${index}`,
+              user_id: user?.id ?? '',
+              character_id: '',
+              message_text: msg.content,
+              sender: msg.role === 'user' ? 'user' : 'ai',
+              image_url: null,
+              created_at: currentSession?.createdAt.toISOString() ?? '',
+            }}
+            isStreaming={isTyping && msg.role === 'assistant' && index === messages.length - 1}
+          />
         ))}
         {isTyping && <TypingIndicator />}
       </ScrollView>
